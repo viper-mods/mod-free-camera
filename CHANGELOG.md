@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.1
+- **Silky 60–240 Hz Camera (`S_CAM_TO_VIEW` `0x00A8_1B08` + `S_CAM_FINAL_SET` `0x05DB_2BD0`)**: Added a safely chained (`detour_or_chain`) ABI-exact mid-function render hook at `S_CAM_TO_VIEW` sharing a serialized `>= 1.5 ms`-gated integrator and seqlock stamp cache with `S_CAM_FINAL_SET`, and removed the fighting backing script camera whenever both render hooks are active (zero choppiness, full coexistence with Appearance Menu's Studio Camera).
+- **Zero 2 s DualSense Stutters**: Raised disconnected-XInput-slot re-probe and `GameInput` miss backoff inside the 60–240 Hz render hooks from `2 s` to `30 s` to eliminate periodic Windows 11 HID enumeration stalls.
+- **Rock-Solid `Freeze Player Controls`**: Raised the `controls::disable_all_for` lease from `120 ms` to `1,500 ms` (with per-action defense-in-depth blocking) so DualSense/Xbox sticks never leak through `200–500 ms` script tick gaps, and explicitly release (`disable_all_for(0)`) the instant Free Camera toggles off so normal movement resumes on the next frame.
+- **Calm Streaming Focus Cadence**: Refreshes `set_streaming_focus` every `1,200 ms` (or when moving `>= 15 m`) with a `2,500 ms` hold instead of spamming every `100 ms`.
+- **Canonical Hotkey Recorder in Launcher UI**: Added interactive click-to-bind key capture and normalization in `viper_free_camera.ui.html` so Numpad `*` (`NumpadMultiply`), `/`, `+`, `-`, `.`, `0..9`, and symbol keys always save valid canonical VIper key names (and validated `keys.toggle` labels in-game).
+
 ## v0.1.0
 - Initial standalone release of **Free Camera** (`viper_free_camera.dll`).
 - Zero-conflict architecture: no ped, outfit, skeleton, cloth, body-shape, or world-pool hooks or scans.

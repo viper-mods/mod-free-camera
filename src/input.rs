@@ -178,16 +178,22 @@ fn read_game_device_full(_include_analog: bool) -> FullPad {
 /// Bitmask of XInput slots `0..4` that answered connected on the last probe.
 /// Polling disconnected XInput slots on Windows 11 causes synchronous kernel HID re-enumeration
 /// stalls (0.5-3 ms/slot = up to 12 ms stutter for DualSense Edge users!).
-/// Connected slots poll at full 60-240 Hz; disconnected slots re-probe only every 2,000 ms!
+/// Connected slots poll at full 60-240 Hz; disconnected slots re-probe every 30 s on the render
+/// thread (zero 2 s stutter spikes!) and every 2 s on the script thread for fast hot-plug.
 static XINPUT_CONNECTED_MASK: AtomicU32 = AtomicU32::new(0);
 static XINPUT_LAST_PROBE_MS: AtomicU64 = AtomicU64::new(0);
 static GAMEINPUT_MISS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
-fn poll_xinput_and_gameinput_fast(now_ms: u64, mut out: FullPad) -> FullPad {
+fn poll_xinput_and_gameinput_fast(
+    now_ms: u64,
+    mut out: FullPad,
+    allow_fast_reprobe: bool,
+) -> FullPad {
     if viper_rt::win32::focused_window().is_some() {
+        let probe_period = if allow_fast_reprobe { 2_000 } else { 30_000 };
         let last_probe = XINPUT_LAST_PROBE_MS.load(Ordering::Relaxed);
-        let probe_all = last_probe == 0 || now_ms.saturating_sub(last_probe) >= 2_000;
+        let probe_all = last_probe == 0 || now_ms.saturating_sub(last_probe) >= probe_period;
         let mask = if probe_all {
             XINPUT_LAST_PROBE_MS.store(now_ms.max(1), Ordering::Relaxed);
             0xFu32
@@ -246,17 +252,21 @@ fn poll_xinput_and_gameinput_fast(now_ms: u64, mut out: FullPad) -> FullPad {
                 },
             );
         } else {
-            GAMEINPUT_MISS_UNTIL_MS.store(now_ms.saturating_add(5_000), Ordering::Relaxed);
+            GAMEINPUT_MISS_UNTIL_MS.store(now_ms.saturating_add(30_000), Ordering::Relaxed);
         }
     }
     out
 }
 
-/// Fast zero-stutter 60-240 Hz controller read combining `PAD_DEVICES`, `GameInput`, `XInput`
-/// (with 2 s disconnected-slot probe backoff), and VIper bus raw buttons.
-pub fn read_full_pad_fast(now_ms: u64, keyboard_flight_busy: bool) -> FullPad {
+/// Fast zero-stutter controller read combining `PAD_DEVICES`, `GameInput`, `XInput`
+/// (with 30 s render-thread / 2 s script-thread disconnected-slot backoff), and VIper bus buttons.
+pub fn read_full_pad_fast(
+    now_ms: u64,
+    keyboard_flight_busy: bool,
+    allow_fast_reprobe: bool,
+) -> FullPad {
     let dev = read_game_device_full(!keyboard_flight_busy);
-    poll_xinput_and_gameinput_fast(now_ms, dev)
+    poll_xinput_and_gameinput_fast(now_ms, dev, allow_fast_reprobe)
 }
 
 /// Combines keyboard flight state, DualSense/Xbox `FullPad`, raw mouse deltas, and edge-tracked

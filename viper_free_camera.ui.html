@@ -62,6 +62,11 @@
     color: var(--cyan);
     font-weight: 600;
   }
+  .key-wrap {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
   input[type="text"], select {
     width: 100%;
     background: rgba(10, 12, 19, 0.85);
@@ -71,10 +76,39 @@
     padding: 7px 9px;
     font-size: 12.5px;
     outline: none;
-    transition: border-color 0.15s ease;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
   input[type="text"] { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
   input[type="text"]:focus, select:focus { border-color: var(--pink); }
+  input[type="text"].recording {
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.22);
+    color: var(--cyan);
+  }
+  .key-btn {
+    border: 1px solid var(--border-hi);
+    background: var(--surface-hi);
+    color: var(--text);
+    border-radius: 7px;
+    padding: 6px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .key-btn:hover { background: rgba(255, 255, 255, 0.14); }
+  .key-btn.recording {
+    border-color: var(--cyan);
+    background: rgba(34, 211, 238, 0.18);
+    color: var(--cyan);
+  }
+  .hint {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
   select option { background: #10131d; color: var(--text); }
   input[type="range"] {
     width: 100%;
@@ -192,7 +226,10 @@
     <div class="grid">
       <div class="field">
         <label for="key_toggle">Free Camera Toggle Key</label>
-        <input type="text" id="key_toggle" value="F9" placeholder="F9" />
+        <div class="key-wrap">
+          <input type="text" id="key_toggle" value="F9" placeholder="F9 or NumpadMultiply" />
+          <button type="button" class="key-btn bind-btn" data-target="key_toggle">Bind</button>
+        </div>
       </div>
       <div class="field">
         <label for="pad_combo">Controller Toggle Combo</label>
@@ -207,13 +244,20 @@
       </div>
       <div class="field">
         <label for="key_reset_view">Reset Roll &amp; FOV Key (Optional)</label>
-        <input type="text" id="key_reset_view" value="None" placeholder="None" />
+        <div class="key-wrap">
+          <input type="text" id="key_reset_view" value="None" placeholder="None" />
+          <button type="button" class="key-btn bind-btn" data-target="key_reset_view">Bind</button>
+        </div>
       </div>
       <div class="field">
         <label for="key_toggle_follow">Follow-Player Toggle Key (Optional)</label>
-        <input type="text" id="key_toggle_follow" value="None" placeholder="None" />
+        <div class="key-wrap">
+          <input type="text" id="key_toggle_follow" value="None" placeholder="None" />
+          <button type="button" class="key-btn bind-btn" data-target="key_toggle_follow">Bind</button>
+        </div>
       </div>
     </div>
+    <div class="hint">Click <strong>Bind</strong> and press any key or chord (supports Numpad <code>*</code> &rarr; <code>NumpadMultiply</code>, <code>/</code>, <code>+</code>, <code>-</code>, <code>.</code>, <code>0&ndash;9</code>, <code>F1&ndash;F12</code>, <code>Ctrl+Shift+Key</code>). Press <code>Esc</code> to cancel.</div>
   </div>
 
   <div class="card">
@@ -317,7 +361,7 @@
   </div>
 
   <div class="preview">
-    <span id="previewText">8.0 m/s · Freeze Player ON · Mouse Look ON · Damping 35%</span>
+    <span id="previewText">8.0 m/s · Freeze ON · Mouse ON · Damping 35%</span>
     <span id="previewBadge" class="pill">F9 / LB+R3</span>
   </div>
 
@@ -335,6 +379,229 @@
   const PAD_CHOICES = ["LB+R3", "LB+Up", "LB+RB+R3", "RB+Down", "L3+R3", "None"];
   let preservedMenuKey = "";
   let preservedHudKey = "";
+  let recordingTargetId = null;
+
+  // Exact canonical VIper key names supported by `viper-rt/src/keys.rs`!
+  const CODE_TO_VIPER = {
+    Backspace: "Backspace",
+    Tab: "Tab",
+    Enter: "Enter",
+    NumpadEnter: "Enter",
+    Pause: "Pause",
+    CapsLock: "CapsLock",
+    Space: "Space",
+    PageUp: "PageUp",
+    PageDown: "PageDown",
+    End: "End",
+    Home: "Home",
+    ArrowLeft: "Left",
+    ArrowUp: "Up",
+    ArrowRight: "Right",
+    ArrowDown: "Down",
+    Insert: "Insert",
+    Delete: "Delete",
+    Comma: "Comma",
+    Minus: "Minus",
+    Period: "Period",
+    NumpadMultiply: "NumpadMultiply",
+    NumpadAdd: "NumpadAdd",
+    NumpadSubtract: "NumpadSubtract",
+    NumpadDecimal: "NumpadDecimal",
+    NumpadDivide: "NumpadDivide",
+  };
+  for (let i = 0; i <= 9; i++) {
+    CODE_TO_VIPER[`Digit${i}`] = String(i);
+    CODE_TO_VIPER[`Numpad${i}`] = `Numpad${i}`;
+  }
+  for (let i = 65; i <= 90; i++) {
+    const ch = String.fromCharCode(i);
+    CODE_TO_VIPER[`Key${ch}`] = ch;
+  }
+  for (let i = 1; i <= 12; i++) {
+    CODE_TO_VIPER[`F${i}`] = `F${i}`;
+  }
+
+  // Normalizes symbol/alias key names (e.g. `*` -> `NumpadMultiply`, `/` -> `NumpadDivide`)
+  // into canonical VIper `viper-rt` key names so config loading never rejects them!
+  const TOKEN_ALIASES = {
+    "*": "NumpadMultiply",
+    "num*": "NumpadMultiply",
+    "numpad*": "NumpadMultiply",
+    "multiply": "NumpadMultiply",
+    "numpadstar": "NumpadMultiply",
+    "numpadmultiply": "NumpadMultiply",
+    "+": "NumpadAdd",
+    "num+": "NumpadAdd",
+    "numpad+": "NumpadAdd",
+    "add": "NumpadAdd",
+    "numpadplus": "NumpadAdd",
+    "numpadadd": "NumpadAdd",
+    "num-": "NumpadSubtract",
+    "numpad-": "NumpadSubtract",
+    "subtract": "NumpadSubtract",
+    "numpadminus": "NumpadSubtract",
+    "numpadsubtract": "NumpadSubtract",
+    "num.": "NumpadDecimal",
+    "numpad.": "NumpadDecimal",
+    "decimal": "NumpadDecimal",
+    "numpaddot": "NumpadDecimal",
+    "numpaddecimal": "NumpadDecimal",
+    "/": "NumpadDivide",
+    "num/": "NumpadDivide",
+    "numpad/": "NumpadDivide",
+    "divide": "NumpadDivide",
+    "numpadslash": "NumpadDivide",
+    "numpaddivide": "NumpadDivide",
+    ",": "Comma",
+    "comma": "Comma",
+    "-": "Minus",
+    "minus": "Minus",
+    ".": "Period",
+    "period": "Period",
+    "esc": "Escape",
+    "escape": "Escape",
+    "del": "Delete",
+    "delete": "Delete",
+    "ins": "Insert",
+    "insert": "Insert",
+    "pgup": "PageUp",
+    "pageup": "PageUp",
+    "pgdn": "PageDown",
+    "pagedown": "PageDown",
+    "return": "Enter",
+    "enter": "Enter",
+    "control": "Ctrl",
+    "ctrl": "Ctrl",
+    "shift": "Shift",
+    "alt": "Alt",
+    "space": "Space",
+    "tab": "Tab",
+    "backspace": "Backspace",
+    "pause": "Pause",
+    "capslock": "CapsLock",
+    "home": "Home",
+    "end": "End",
+    "left": "Left",
+    "up": "Up",
+    "right": "Right",
+    "down": "Down",
+  };
+  for (let i = 0; i <= 9; i++) {
+    TOKEN_ALIASES[`num${i}`] = `Numpad${i}`;
+    TOKEN_ALIASES[`numpad${i}`] = `Numpad${i}`;
+    TOKEN_ALIASES[String(i)] = String(i);
+  }
+  for (let i = 65; i <= 90; i++) {
+    const ch = String.fromCharCode(i);
+    TOKEN_ALIASES[ch.toLowerCase()] = ch;
+  }
+  for (let i = 1; i <= 12; i++) {
+    TOKEN_ALIASES[`f${i}`] = `F${i}`;
+  }
+
+  function normalizeViperBinding(raw, fallback) {
+    const s = String(raw || "").trim();
+    if (!s || s.toLowerCase() === "none" || s.toLowerCase() === "off") {
+      return fallback === "None" ? "None" : fallback;
+    }
+    // Single literal "+" means NumpadAdd rather than an empty chord split.
+    if (s === "+") return "NumpadAdd";
+    const parts = s.split("+").map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) return fallback;
+    const mods = [];
+    let mainKey = null;
+    for (const part of parts) {
+      const low = part.toLowerCase().replace(/[\s_]+/g, "");
+      const mapped = TOKEN_ALIASES[low];
+      if (!mapped) return s; // preserve unrecognized text for user editing
+      if (mapped === "Ctrl" || mapped === "Shift" || mapped === "Alt") {
+        if (!mods.includes(mapped)) mods.push(mapped);
+      } else {
+        mainKey = mapped;
+      }
+    }
+    if (!mainKey) return fallback;
+    const orderedMods = ["Ctrl", "Shift", "Alt"].filter((m) => mods.includes(m));
+    return [...orderedMods, mainKey].join("+");
+  }
+
+  function stopRecording(restorePlaceholder) {
+    if (!recordingTargetId) return;
+    const input = $(recordingTargetId);
+    const btn = document.querySelector(`.bind-btn[data-target="${recordingTargetId}"]`);
+    if (input) {
+      input.classList.remove("recording");
+      if (restorePlaceholder && input.dataset.prevVal !== undefined) {
+        input.value = input.dataset.prevVal;
+      }
+      delete input.dataset.prevVal;
+    }
+    if (btn) {
+      btn.classList.remove("recording");
+      btn.textContent = "Bind";
+    }
+    recordingTargetId = null;
+    updateReadouts();
+  }
+
+  function startRecording(targetId) {
+    if (recordingTargetId === targetId) {
+      stopRecording(true);
+      return;
+    }
+    stopRecording(true);
+    recordingTargetId = targetId;
+    const input = $(targetId);
+    const btn = document.querySelector(`.bind-btn[data-target="${targetId}"]`);
+    if (input) {
+      input.dataset.prevVal = input.value;
+      input.value = "Press key...";
+      input.classList.add("recording");
+      input.blur();
+    }
+    if (btn) {
+      btn.classList.add("recording");
+      btn.textContent = "Cancel";
+    }
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (!recordingTargetId) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (e.code === "Escape") {
+      stopRecording(true);
+      return;
+    }
+    // Wait for a non-modifier key so chords like Ctrl+Shift+C or Alt+NumpadMultiply record cleanly.
+    if (["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"].includes(e.code)) {
+      return;
+    }
+    const keyName = CODE_TO_VIPER[e.code] || TOKEN_ALIASES[String(e.key || "").toLowerCase()];
+    if (!keyName) {
+      const st = $("status");
+      st.textContent = `Unsupported key (${e.code}). Try F1–F12, A–Z, 0–9, or Numpad keys.`;
+      st.className = "status";
+      return;
+    }
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.altKey) parts.push("Alt");
+    parts.push(keyName);
+
+    const input = $(recordingTargetId);
+    if (input) {
+      delete input.dataset.prevVal;
+      input.value = parts.join("+");
+    }
+    stopRecording(false);
+  }, true);
+
+  document.querySelectorAll(".bind-btn").forEach((btn) => {
+    btn.addEventListener("click", () => startRecording(btn.dataset.target));
+  });
 
   function boolOr(val, fallback) {
     if (val === undefined || val === null) return fallback;
@@ -375,20 +642,21 @@
     const fol = $("follow_player").checked ? " · Follow ON" : "";
     $("previewText").textContent = `${speed.toFixed(1)} m/s · ${freeze} · ${ml} · Damping ${Math.round(smooth * 100)}%${fol}`;
 
-    const k = ($("key_toggle").value || "F9").trim();
+    const k = normalizeViperBinding($("key_toggle").value, "F9");
     const pad = $("pad_combo").value;
     $("previewBadge").textContent = pad === "None" ? k : `${k} / ${pad}`;
   }
 
   function applyState(parsed) {
+    stopRecording(true);
     const keys = (parsed && parsed.keys) || {};
     const mod = (parsed && parsed.mod) || {};
     preservedMenuKey = keys.menu ? String(keys.menu) : "";
     preservedHudKey = keys.toggle_hud ? String(keys.toggle_hud) : "";
 
-    $("key_toggle").value = keys.toggle || "F9";
-    $("key_reset_view").value = keys.reset_view || "None";
-    $("key_toggle_follow").value = keys.toggle_follow || "None";
+    $("key_toggle").value = normalizeViperBinding(keys.toggle, "F9");
+    $("key_reset_view").value = normalizeViperBinding(keys.reset_view, "None");
+    $("key_toggle_follow").value = normalizeViperBinding(keys.toggle_follow, "None");
 
     const pc = String(mod.pad_combo || "LB+R3").trim();
     $("pad_combo").value = PAD_CHOICES.includes(pc) ? pc : "LB+R3";
@@ -413,10 +681,18 @@
   }
 
   function collectParsed() {
+    stopRecording(true);
+    const toggleKey = normalizeViperBinding($("key_toggle").value, "F9");
+    const resetKey = normalizeViperBinding($("key_reset_view").value, "None");
+    const followKey = normalizeViperBinding($("key_toggle_follow").value, "None");
+    $("key_toggle").value = toggleKey;
+    $("key_reset_view").value = resetKey;
+    $("key_toggle_follow").value = followKey;
+
     const keys = {
-      toggle: ($("key_toggle").value || "F9").trim(),
-      reset_view: ($("key_reset_view").value || "None").trim(),
-      toggle_follow: ($("key_toggle_follow").value || "None").trim(),
+      toggle: toggleKey,
+      reset_view: resetKey,
+      toggle_follow: followKey,
     };
     if (preservedMenuKey) keys.menu = preservedMenuKey;
     if (preservedHudKey) keys.toggle_hud = preservedHudKey;
@@ -442,6 +718,15 @@
       },
     };
   }
+
+  ["key_toggle", "key_reset_view", "key_toggle_follow"].forEach((id) => {
+    const fb = id === "key_toggle" ? "F9" : "None";
+    $(id).addEventListener("blur", () => {
+      if (recordingTargetId === id) return;
+      $(id).value = normalizeViperBinding($(id).value, fb);
+      updateReadouts();
+    });
+  });
 
   [
     "key_toggle", "key_reset_view", "key_toggle_follow", "pad_combo",

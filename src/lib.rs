@@ -44,9 +44,26 @@ use crate::math::{
 
 const MOD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const TICK_INTERVAL_MS: u64 = 16;
-const CAM_SYNC_INTERVAL_MS: u64 = 100;
-const CONTROL_DISABLE_PULSE_MS: u32 = 120;
-const STREAMING_FOCUS_HOLD_MS: u64 = 2_000;
+const FALLBACK_CAM_GRACE_MS: u64 = 400;
+const CONTROL_DISABLE_PULSE_MS: u32 = 1_500;
+const STREAMING_FOCUS_REFRESH_MS: u64 = 1_200;
+const STREAMING_FOCUS_HOLD_MS: u64 = 2_500;
+const STREAMING_FOCUS_MOVE_M: f32 = 15.0;
+
+const FREEZE_CONTROLS: &[controls::Control] = &[
+    controls::MOVE_LR,
+    controls::MOVE_UD,
+    controls::LOOK_LR,
+    controls::LOOK_UD,
+    controls::JUMP,
+    controls::SPRINT,
+    controls::ATTACK,
+    controls::AIM,
+    controls::DUCK,
+    controls::COVER,
+    controls::ENTER,
+    controls::VEH_ACCELERATE,
+];
 
 const PAGE_MAIN: u32 = 0;
 
@@ -74,15 +91,21 @@ struct ModState {
     lifecycle: LifecycleMachine,
     combo_det: ComboDetector,
     pause_watch: PauseWatch,
-    /// Backing script camera owned by this mod (`None` if another mod already owns rendering).
+    /// Backing script camera owned by this mod (used ONLY as fallback when dual render hooks
+    /// `S_CAM_FINAL_SET` + `S_CAM_TO_VIEW` are unavailable).
     cam: Option<Camera>,
-    /// Monotonic session counter bumped on every activation to seed the render hook cleanly.
+    /// Monotonic session counter bumped on every activation to seed the render hooks cleanly.
     session_gen: u32,
-    /// Script-thread fallback engine used automatically if `S_CAM_FINAL_SET` is ever silent.
+    /// Timestamp (ms) when Free Camera was activated (grace window before fallback camera creation).
+    activated_at_ms: u64,
+    /// Script-thread fallback engine used automatically if dual render hooks are ever silent.
     fallback_engine: FreeCamEngine,
     fallback_prev_reset: bool,
     last_tick_us: u64,
-    last_cam_sync_ms: u64,
+    last_focus_ms: u64,
+    last_focus_pos: Option<Vec3>,
+    /// Whether we currently hold a `controls::disable_all_for` lease that must be cleared on exit.
+    controls_frozen: bool,
     /// Gameplay HUD movies hidden while `hide_hud` is active (restored on exit).
     hidden_hud: Vec<GameMovie>,
     hud_currently_hidden: bool,
@@ -98,10 +121,13 @@ impl ModState {
             pause_watch: PauseWatch::default(),
             cam: None,
             session_gen: 0,
+            activated_at_ms: 0,
             fallback_engine: FreeCamEngine::new(),
             fallback_prev_reset: false,
             last_tick_us: 0,
-            last_cam_sync_ms: 0,
+            last_focus_ms: 0,
+            last_focus_pos: None,
+            controls_frozen: false,
             hidden_hud: Vec::new(),
             hud_currently_hidden: false,
         }
@@ -122,6 +148,7 @@ fn register(m: &mut Mod) {
 
     let toggle_key_label = m
         .key_setting("toggle")
+        .filter(|s| viper_rt::keys::parse_bindings(s).is_ok_and(|v| !v.is_empty()))
         .map(|s| s.to_string())
         .unwrap_or_else(|| DEFAULT_TOGGLE_KEY_LABEL.to_string());
 
@@ -291,20 +318,64 @@ fn current_player_pos(g: &Game<'_>) -> Option<Vec3> {
     g.player().ok().and_then(|p| p.position().ok()).filter(|v| v.is_finite())
 }
 
+/// Applies a generous 1,500 ms `disable_all_for` lease (survives 200-500 ms script tick gaps
+/// with ~1 s of headroom) plus per-action defense-in-depth blocking so DualSense/Xbox sticks
+/// and WASD never walk the player away while Free Camera is flying.
+fn apply_player_control_freeze(g: &Game<'_>, s: &mut ModState) {
+    let _ = controls::disable_all_for(g, CONTROL_DISABLE_PULSE_MS);
+    for &ctrl in FREEZE_CONTROLS {
+        controls::disable_with_related(g, ctrl);
+    }
+    s.controls_frozen = true;
+}
+
+/// Immediately clears our `1,500 ms` player control freeze lease on exit or toggle-off so normal
+/// gameplay controls resume on the very next frame (~16 ms).
+fn release_player_control_freeze(g: &Game<'_>, s: &mut ModState) {
+    if !s.controls_frozen {
+        return;
+    }
+    s.controls_frozen = false;
+    if !viper::host::any_menu_blocking() {
+        let _ = controls::disable_all_for(g, 0);
+    }
+}
+
+/// Returns `true` when streaming focus should be refreshed: on initial activation, every
+/// `1,200 ms`, or whenever the camera has moved `>= 15.0 m` since the previous update.
+pub fn should_refresh_streaming_focus(
+    now_ms: u64,
+    last_focus_ms: u64,
+    last_pos: Option<Vec3>,
+    cur_pos: Vec3,
+) -> bool {
+    let Some(prev) = last_pos else {
+        return true;
+    };
+    if now_ms.saturating_sub(last_focus_ms) >= STREAMING_FOCUS_REFRESH_MS {
+        return true;
+    }
+    cur_pos.distance(prev) >= STREAMING_FOCUS_MOVE_M
+}
+
 fn activate_camera(g: &Game<'_>, s: &mut ModState) {
+    let now = g.now_ms();
     let pose = capture_initial_pose(g, s.config.default_fov);
     let anchor = current_player_pos(g);
     let params = s.config.flight_params();
 
     s.session_gen = s.session_gen.wrapping_add(1).max(1);
+    s.activated_at_ms = now;
     s.fallback_engine.seed(pose, anchor, params.follow_player);
     s.fallback_prev_reset = false;
     s.last_tick_us = viper_rt::sys::now_us();
-    s.last_cam_sync_ms = g.now_ms();
+    s.last_focus_ms = now;
+    s.last_focus_pos = Some(pose.position);
 
-    // Only create our own backing script camera if NO other mod (e.g. Appearance Menu Studio Camera)
-    // is already rendering a script camera — guarantees 100% zero-conflict coexistence!
-    if s.cam.is_none() && !g.cameras_rendering() {
+    // When BOTH `S_CAM_FINAL_SET` (`0x05DB_2BD0`) and `S_CAM_TO_VIEW` (`0x00A8_1B08`) are
+    // installed, drive `CV_FINAL` (`0x0A02_CF40`) directly on EVERY display frame with ZERO
+    // backing script camera (`own_cam=false`) — completely eliminating script-camera fights!
+    if !render_hook::has_dual_hooks_installed() && s.cam.is_none() && !g.cameras_rendering() {
         if let Ok(c) = g.create_camera(pose.position, pose.rotation, pose.fov.clamp(MIN_FOV, MAX_FOV)) {
             if g.render_cameras(&c, 0).is_ok() {
                 s.cam = Some(c);
@@ -319,6 +390,10 @@ fn activate_camera(g: &Game<'_>, s: &mut ModState) {
     render_hook::set_menu_blocking(menu_blocking);
     input::set_mouse_capture(s.config.mouse_look && !menu_blocking);
 
+    if s.config.freeze_player && !menu_blocking {
+        apply_player_control_freeze(g, s);
+    }
+
     if s.config.hide_hud {
         sync_hud_visibility(g, s, true);
     }
@@ -326,12 +401,12 @@ fn activate_camera(g: &Game<'_>, s: &mut ModState) {
     let _ = g.set_streaming_focus(Some(pose.position), STREAMING_FOCUS_HOLD_MS);
 
     viper::log!(
-        "free-camera: ON (pos=({:.1},{:.1},{:.1}) fov={:.1} hook={} own_cam={})",
+        "free-camera: ON (pos=({:.1},{:.1},{:.1}) fov={:.1} dual_hooks={} own_cam={})",
         pose.position.x,
         pose.position.y,
         pose.position.z,
         pose.fov,
-        render_hook::is_installed(),
+        render_hook::has_dual_hooks_installed(),
         s.cam.is_some()
     );
 
@@ -351,11 +426,13 @@ fn activate_camera(g: &Game<'_>, s: &mut ModState) {
 fn deactivate_camera(g: &Game<'_>, s: &mut ModState, notify: bool) {
     render_hook::deactivate();
     input::set_mouse_capture(false);
+    release_player_control_freeze(g, s);
     s.fallback_engine.clear();
+    s.last_focus_pos = None;
     restore_hidden_hud(g, s);
     let _ = g.set_streaming_focus(None, 0);
 
-    // Only stop/destroy the backing script camera if WE created it.
+    // Only stop/destroy the fallback script camera if WE created it.
     if let Some(old) = s.cam.take() {
         let _ = g.stop_rendering_cameras(0);
         old.destroy();
@@ -494,10 +571,10 @@ fn on_tick(g: &Game<'_>, state: &Rc<RefCell<ModState>>) {
     let mut s = state.borrow_mut();
     let game_paused = s.pause_watch.update(game_timer, now);
 
-    // Zero-stutter controller combo polling (DualSense PAD_DEVICES + GameInput + XInput 2s backoff).
+    // Zero-stutter controller combo polling (2 s hot-plug backoff on script thread).
     let combo_mask = s.config.pad_combo_mask;
     if combo_mask != 0 {
-        let pad = read_full_pad_fast(now, false);
+        let pad = read_full_pad_fast(now, false, true);
         let buttons = if pad.connected { pad.buttons } else { 0 };
         if s.combo_det.poll(buttons, combo_mask, now) {
             match s.lifecycle.request_toggle(game_paused, menu_blocking, cutscene) {
@@ -525,7 +602,9 @@ fn on_tick(g: &Game<'_>, state: &Rc<RefCell<ModState>>) {
     input::set_mouse_capture(s.config.mouse_look && flying_live);
 
     if s.config.freeze_player && flying_live {
-        let _ = controls::disable_all_for(g, CONTROL_DISABLE_PULSE_MS);
+        apply_player_control_freeze(g, &mut s);
+    } else if !s.config.freeze_player && s.controls_frozen {
+        release_player_control_freeze(g, &mut s);
     }
 
     // Keep gameplay HUD hidden if enabled (or restore immediately if toggled off).
@@ -543,44 +622,67 @@ fn on_tick(g: &Game<'_>, state: &Rc<RefCell<ModState>>) {
     };
     s.last_tick_us = now_us;
 
+    let direct_override = render_hook::has_direct_view_override(now_us);
+    if direct_override {
+        // Destroy any fallback script camera if direct dual render hooks are firing!
+        if let Some(old) = s.cam.take() {
+            let _ = g.stop_rendering_cameras(0);
+            old.destroy();
+        }
+    }
+
     let hook_live = render_hook::is_firing(now_us);
-    let pose = if hook_live {
+    let in_startup_grace = render_hook::has_dual_hooks_installed()
+        && now.saturating_sub(s.activated_at_ms) < FALLBACK_CAM_GRACE_MS;
+
+    let pose = if hook_live || in_startup_grace {
         match render_hook::read_mirrored_pose() {
             Some(p) => p,
             None => s.fallback_engine.pose(),
         }
     } else {
-        // Automatic script-camera fallback if `S_CAM_FINAL_SET` was skipped or unavailable.
+        // Automatic script-camera fallback ONLY if both render hooks failed to install or went silent.
+        if s.cam.is_none() && !g.cameras_rendering() {
+            let p0 = s.fallback_engine.pose();
+            if let Ok(c) = g.create_camera(p0.position, p0.rotation, p0.fov.clamp(MIN_FOV, MAX_FOV)) {
+                if g.render_cameras(&c, 0).is_ok() {
+                    s.cam = Some(c);
+                } else {
+                    c.destroy();
+                }
+            }
+        }
         let params = s.config.flight_params();
         let inp = if flying_live {
             let table = viper_rt::keys::read_game_keyboard();
             let kb = KeyboardFlight::from_game_keys(&table);
-            let pad = read_full_pad_fast(now, kb.any_flight_key());
+            let pad = read_full_pad_fast(now, kb.any_flight_key(), true);
             let mouse = take_mouse_deltas();
             combine_freecam_input(kb, pad, mouse, &params, &mut s.fallback_prev_reset)
         } else {
             let _ = take_mouse_deltas();
             math::FreeCamInput::default()
         };
-        s.fallback_engine.step(inp, &params, anchor, dt)
-    };
-
-    // Sync backing script camera + streaming focus (every 100 ms when render hook drives CV_FINAL
-    // at 60-240 Hz; every tick in fallback mode).
-    if !hook_live || now.saturating_sub(s.last_cam_sync_ms) >= CAM_SYNC_INTERVAL_MS {
-        s.last_cam_sync_ms = now;
-        let _ = g.set_streaming_focus(Some(pose.position), STREAMING_FOCUS_HOLD_MS);
+        let p = s.fallback_engine.step(inp, &params, anchor, dt);
         if let Some(cam) = s.cam {
             let view = CameraView {
-                position: pose.position,
-                rotation: pose.rotation,
-                fov: pose.fov.clamp(MIN_FOV, MAX_FOV),
+                position: p.position,
+                rotation: p.rotation,
+                fov: p.fov.clamp(MIN_FOV, MAX_FOV),
             };
             if cam.set_view(view).is_err() {
-                // Game reclaimed camera (e.g. mission transition) -> clear our handle cleanly.
                 s.cam = None;
             }
         }
+        p
+    };
+
+    // Refresh streaming focus calmly every 1,200 ms (or immediately when flying > 15 m),
+    // eliminating the 100 ms log spam while keeping distant textures & LODs sharp!
+    if should_refresh_streaming_focus(now, s.last_focus_ms, s.last_focus_pos, pose.position) {
+        s.last_focus_ms = now;
+        s.last_focus_pos = Some(pose.position);
+        let _ = g.set_streaming_focus(Some(pose.position), STREAMING_FOCUS_HOLD_MS);
     }
 }
 
@@ -607,8 +709,10 @@ impl FreeCamMenu {
         let cfg = &s.config;
         let active = s.lifecycle.is_active();
         let hotkey = s.toggle_key_label.as_str();
-        let hook_badge = if render_hook::is_installed() {
-            "60-240 Hz Hook"
+        let hook_badge = if render_hook::has_dual_hooks_installed() {
+            "Dual 60-240 Hz Hooks"
+        } else if render_hook::is_installed() {
+            "Single Render Hook"
         } else {
             "Script Fallback"
         };
@@ -700,6 +804,9 @@ impl MenuHandler for FreeCamMenu {
                     }
                     ROW_FREEZE_PLAYER => {
                         s.config.freeze_player = on;
+                        if !on {
+                            release_player_control_freeze(g, &mut s);
+                        }
                         config_changed = true;
                     }
                     ROW_FOLLOW_PLAYER => {
@@ -861,5 +968,21 @@ mod tests {
         assert!(!should_hide_hud_movie("loading_screen"));
         assert!(!should_hide_hud_movie("world_map"));
         assert!(!should_hide_hud_movie("warning_dialog"));
+    }
+
+    #[test]
+    fn streaming_focus_refreshes_on_cadence_or_large_jump_without_spam() {
+        let p0 = Vec3::new(100.0, 200.0, 30.0);
+        // Initial activation always refreshes
+        assert!(should_refresh_streaming_focus(1000, 0, None, p0));
+        // Small movement within 1,200 ms does NOT spam streaming focus
+        let p_near = Vec3::new(103.0, 202.0, 30.5);
+        assert!(!should_refresh_streaming_focus(1100, 1000, Some(p0), p_near));
+        assert!(!should_refresh_streaming_focus(2100, 1000, Some(p0), p_near));
+        // Past 1,200 ms cadence -> refreshes cleanly
+        assert!(should_refresh_streaming_focus(2200, 1000, Some(p0), p_near));
+        // Large jump (>= 15 m) refreshes immediately even within 1,200 ms
+        let p_far = Vec3::new(120.0, 200.0, 30.0);
+        assert!(should_refresh_streaming_focus(1050, 1000, Some(p0), p_far));
     }
 }

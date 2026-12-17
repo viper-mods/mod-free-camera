@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "viper-free-camera"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "viper",
  "viper-rt",
