@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Free Camera Settings</title>
+<style>
+  :root {
+    --surface: rgba(255, 255, 255, 0.04);
+    --surface-hi: rgba(255, 255, 255, 0.08);
+    --border: rgba(255, 255, 255, 0.09);
+    --border-hi: rgba(255, 255, 255, 0.18);
+    --text: #f4f6fb;
+    --text-dim: #9aa4bf;
+    --text-muted: #687391;
+    --pink: #ff3e8a;
+    --amber: #ff9a44;
+    --cyan: #22d3ee;
+    --green: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: transparent;
+    color: var(--text);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    padding: 2px;
+  }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 13px 14px;
+  }
+  .section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--cyan);
+    margin-bottom: 10px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-dim);
+  }
+  .field label .val {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11px;
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  input[type="text"], select {
+    width: 100%;
+    background: rgba(10, 12, 19, 0.85);
+    border: 1px solid var(--border-hi);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 7px 9px;
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  input[type="text"] { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  input[type="text"]:focus, select:focus { border-color: var(--pink); }
+  select option { background: #10131d; color: var(--text); }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--pink);
+    cursor: pointer;
+    height: 18px;
+  }
+  .toggle-list { display: flex; flex-direction: column; gap: 10px; }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .toggle-copy strong { display: block; font-size: 12.5px; font-weight: 600; }
+  .toggle-copy span { font-size: 11px; color: var(--text-dim); }
+  .switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .track {
+    width: 40px; height: 22px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--border-hi);
+    position: relative;
+    transition: background 0.18s ease;
+  }
+  .thumb {
+    position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #fff;
+    transition: transform 0.18s ease;
+  }
+  .switch input:checked + .track {
+    background: linear-gradient(135deg, var(--pink), var(--amber));
+    border-color: transparent;
+  }
+  .switch input:checked + .track .thumb { transform: translateX(18px); }
+  .ref-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .ref-row { display: flex; justify-content: space-between; gap: 8px; }
+  .ref-row kbd {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 6px;
+    white-space: nowrap;
+  }
+  .preview {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    background: rgba(10, 12, 19, 0.65);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(34, 211, 238, 0.14);
+    color: var(--cyan);
+    white-space: nowrap;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 2px;
+  }
+  .status { font-size: 11.5px; color: var(--text-muted); }
+  .status.ok { color: var(--green); }
+  .status code {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .btns { display: flex; gap: 8px; }
+  .btn {
+    border: 1px solid var(--border-hi);
+    background: var(--surface-hi);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.14); }
+  .btn.primary {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--pink), var(--amber));
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+</style>
+</head>
+<body>
+<div class="stack">
+  <div class="card">
+    <div class="section-title">Toggle Bindings (Keyboard &amp; DualSense / Xbox)</div>
+    <div class="grid">
+      <div class="field">
+        <label for="key_toggle">Free Camera Toggle Key</label>
+        <input type="text" id="key_toggle" value="F9" placeholder="F9" />
+      </div>
+      <div class="field">
+        <label for="pad_combo">Controller Toggle Combo</label>
+        <select id="pad_combo">
+          <option value="LB+R3" selected>L1 + R3 / LB + R3 (Default)</option>
+          <option value="LB+Up">L1 + D-Pad Up / LB + Up</option>
+          <option value="LB+RB+R3">L1 + R1 + R3 / LB + RB + R3</option>
+          <option value="RB+Down">R1 + D-Pad Down / RB + Down</option>
+          <option value="L3+R3">L3 + R3</option>
+          <option value="None">Disabled (Keyboard Only)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="key_reset_view">Reset Roll &amp; FOV Key (Optional)</label>
+        <input type="text" id="key_reset_view" value="None" placeholder="None" />
+      </div>
+      <div class="field">
+        <label for="key_toggle_follow">Follow-Player Toggle Key (Optional)</label>
+        <input type="text" id="key_toggle_follow" value="None" placeholder="None" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Flight Speed, Sensitivity &amp; Feel</div>
+    <div class="grid">
+      <div class="field">
+        <label for="move_speed">Move Speed <span class="val" id="val_move_speed">8.0 m/s</span></label>
+        <input type="range" id="move_speed" min="1" max="50" step="0.5" value="8" />
+      </div>
+      <div class="field">
+        <label for="smoothing">Smoothing / Damping <span class="val" id="val_smoothing">35%</span></label>
+        <input type="range" id="smoothing" min="0" max="0.9" step="0.05" value="0.35" />
+      </div>
+      <div class="field">
+        <label for="slow_mult">Slow Modifier (L1 / Alt) <span class="val" id="val_slow_mult">0.25x</span></label>
+        <input type="range" id="slow_mult" min="0.05" max="0.8" step="0.05" value="0.25" />
+      </div>
+      <div class="field">
+        <label for="fast_mult">Turbo Modifier (R1 / Shift) <span class="val" id="val_fast_mult">3.5x</span></label>
+        <input type="range" id="fast_mult" min="1.5" max="10" step="0.5" value="3.5" />
+      </div>
+      <div class="field">
+        <label for="look_sens">Stick Look Sensitivity <span class="val" id="val_look_sens">1.00x</span></label>
+        <input type="range" id="look_sens" min="0.2" max="3.0" step="0.05" value="1.0" />
+      </div>
+      <div class="field">
+        <label for="mouse_sens">Mouse Look Sensitivity <span class="val" id="val_mouse_sens">1.00x</span></label>
+        <input type="range" id="mouse_sens" min="0.2" max="3.0" step="0.05" value="1.0" />
+      </div>
+      <div class="field">
+        <label for="deadzone">Stick Deadzone <span class="val" id="val_deadzone">15%</span></label>
+        <input type="range" id="deadzone" min="0.05" max="0.35" step="0.01" value="0.15" />
+      </div>
+      <div class="field">
+        <label for="default_fov">Default / Reset FOV <span class="val" id="val_default_fov">50°</span></label>
+        <input type="range" id="default_fov" min="15" max="115" step="1" value="50" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Camera Behavior &amp; Toggles</div>
+    <div class="toggle-list">
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Freeze Player Controls While Active</strong>
+          <span>Stops sticks &amp; WASD from walking your character away while keeping animations and physics live.</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="freeze_player" checked /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Follow Player Offset</strong>
+          <span>Locks camera offset to the player so you can inspect moving locomotion or animations smoothly.</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="follow_player" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Hide HUD While Active</strong>
+          <span>Hides gameplay HUD &amp; minimap cleanly while Free Camera is on and restores automatically on exit.</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="hide_hud" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Mouse Look &amp; Wheel FOV Zoom</strong>
+          <span>Enable raw mouse camera look and wheel zoom while active (disable for pure controller-only testing).</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="mouse_look" checked /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Invert Look Y</strong>
+          <span>Inverts vertical pitch for both Right Stick and Mouse Look.</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="invert_y" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>HUD Status Toasts</strong>
+          <span>Show brief on-screen notifications when toggling Free Camera or resetting view.</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="hud_toasts" checked /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">In-Flight Controls Reference</div>
+    <div class="ref-grid">
+      <div class="ref-row"><span>Move</span><kbd>L-Stick / WASD</kbd></div>
+      <div class="ref-row"><span>Look</span><kbd>R-Stick / Mouse</kbd></div>
+      <div class="ref-row"><span>Fly Up / Down</span><kbd>R2/L2 · Space/Ctrl · E/Q</kbd></div>
+      <div class="ref-row"><span>Slow / Turbo</span><kbd>L1/R1 · Alt/Shift</kbd></div>
+      <div class="ref-row"><span>Roll Tilt</span><kbd>D-Pad L/R · , / .</kbd></div>
+      <div class="ref-row"><span>Smooth FOV Zoom</span><kbd>D-Up+RS-Y · +/- · Wheel</kbd></div>
+      <div class="ref-row"><span>Reset Roll &amp; FOV</span><kbd>D-Pad Down / R</kbd></div>
+      <div class="ref-row"><span>Settings Menu</span><kbd>VIper Mod Menu</kbd></div>
+    </div>
+  </div>
+
+  <div class="preview">
+    <span id="previewText">8.0 m/s · Freeze Player ON · Mouse Look ON · Damping 35%</span>
+    <span id="previewBadge" class="pill">F9 / LB+R3</span>
+  </div>
+
+  <div class="actions">
+    <div id="status" class="status">Saved to <code>mods/viper_free_camera.toml</code></div>
+    <div class="btns">
+      <button type="button" class="btn" id="resetBtn">Defaults</button>
+      <button type="button" class="btn primary" id="saveBtn">Apply Settings</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const PAD_CHOICES = ["LB+R3", "LB+Up", "LB+RB+R3", "RB+Down", "L3+R3", "None"];
+  let preservedMenuKey = "";
+  let preservedHudKey = "";
+
+  function boolOr(val, fallback) {
+    if (val === undefined || val === null) return fallback;
+    if (typeof val === "boolean") return val;
+    const s = String(val).trim().toLowerCase();
+    if (["true", "1", "on", "yes"].includes(s)) return true;
+    if (["false", "0", "off", "no"].includes(s)) return false;
+    return fallback;
+  }
+
+  function numOr(val, fallback, min, max) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function updateReadouts() {
+    const speed = Number($("move_speed").value);
+    const slow = Number($("slow_mult").value);
+    const fast = Number($("fast_mult").value);
+    const look = Number($("look_sens").value);
+    const mouse = Number($("mouse_sens").value);
+    const smooth = Number($("smoothing").value);
+    const dz = Number($("deadzone").value);
+    const fov = Number($("default_fov").value);
+
+    $("val_move_speed").textContent = `${speed.toFixed(1)} m/s`;
+    $("val_slow_mult").textContent = `${slow.toFixed(2)}x`;
+    $("val_fast_mult").textContent = `${fast.toFixed(1)}x`;
+    $("val_look_sens").textContent = `${look.toFixed(2)}x`;
+    $("val_mouse_sens").textContent = `${mouse.toFixed(2)}x`;
+    $("val_smoothing").textContent = `${Math.round(smooth * 100)}%`;
+    $("val_deadzone").textContent = `${Math.round(dz * 100)}%`;
+    $("val_default_fov").textContent = `${Math.round(fov)}°`;
+
+    const freeze = $("freeze_player").checked ? "Freeze ON" : "Freeze OFF";
+    const ml = $("mouse_look").checked ? "Mouse ON" : "Pad Only";
+    const fol = $("follow_player").checked ? " · Follow ON" : "";
+    $("previewText").textContent = `${speed.toFixed(1)} m/s · ${freeze} · ${ml} · Damping ${Math.round(smooth * 100)}%${fol}`;
+
+    const k = ($("key_toggle").value || "F9").trim();
+    const pad = $("pad_combo").value;
+    $("previewBadge").textContent = pad === "None" ? k : `${k} / ${pad}`;
+  }
+
+  function applyState(parsed) {
+    const keys = (parsed && parsed.keys) || {};
+    const mod = (parsed && parsed.mod) || {};
+    preservedMenuKey = keys.menu ? String(keys.menu) : "";
+    preservedHudKey = keys.toggle_hud ? String(keys.toggle_hud) : "";
+
+    $("key_toggle").value = keys.toggle || "F9";
+    $("key_reset_view").value = keys.reset_view || "None";
+    $("key_toggle_follow").value = keys.toggle_follow || "None";
+
+    const pc = String(mod.pad_combo || "LB+R3").trim();
+    $("pad_combo").value = PAD_CHOICES.includes(pc) ? pc : "LB+R3";
+
+    $("move_speed").value = numOr(mod.move_speed, 8.0, 1.0, 50.0);
+    $("slow_mult").value = numOr(mod.slow_mult, 0.25, 0.05, 0.80);
+    $("fast_mult").value = numOr(mod.fast_mult, 3.5, 1.5, 10.0);
+    $("look_sens").value = numOr(mod.look_sens, 1.0, 0.2, 3.0);
+    $("mouse_sens").value = numOr(mod.mouse_sens, 1.0, 0.2, 3.0);
+    $("smoothing").value = numOr(mod.smoothing, 0.35, 0.0, 0.90);
+    $("deadzone").value = numOr(mod.deadzone, 0.15, 0.05, 0.35);
+    $("default_fov").value = numOr(mod.default_fov, 50.0, 15.0, 115.0);
+
+    $("freeze_player").checked = boolOr(mod.freeze_player, true);
+    $("follow_player").checked = boolOr(mod.follow_player, false);
+    $("hide_hud").checked = boolOr(mod.hide_hud, false);
+    $("mouse_look").checked = boolOr(mod.mouse_look, true);
+    $("invert_y").checked = boolOr(mod.invert_y, false);
+    $("hud_toasts").checked = boolOr(mod.hud_toasts, true);
+
+    updateReadouts();
+  }
+
+  function collectParsed() {
+    const keys = {
+      toggle: ($("key_toggle").value || "F9").trim(),
+      reset_view: ($("key_reset_view").value || "None").trim(),
+      toggle_follow: ($("key_toggle_follow").value || "None").trim(),
+    };
+    if (preservedMenuKey) keys.menu = preservedMenuKey;
+    if (preservedHudKey) keys.toggle_hud = preservedHudKey;
+
+    return {
+      keys,
+      mod: {
+        pad_combo: $("pad_combo").value,
+        move_speed: Number($("move_speed").value),
+        slow_mult: Number($("slow_mult").value),
+        fast_mult: Number($("fast_mult").value),
+        look_sens: Number($("look_sens").value),
+        mouse_sens: Number($("mouse_sens").value),
+        smoothing: Number($("smoothing").value),
+        deadzone: Number($("deadzone").value),
+        default_fov: Number($("default_fov").value),
+        invert_y: $("invert_y").checked,
+        mouse_look: $("mouse_look").checked,
+        freeze_player: $("freeze_player").checked,
+        follow_player: $("follow_player").checked,
+        hide_hud: $("hide_hud").checked,
+        hud_toasts: $("hud_toasts").checked,
+      },
+    };
+  }
+
+  [
+    "key_toggle", "key_reset_view", "key_toggle_follow", "pad_combo",
+    "move_speed", "slow_mult", "fast_mult", "look_sens", "mouse_sens",
+    "smoothing", "deadzone", "default_fov",
+    "freeze_player", "follow_player", "hide_hud", "mouse_look", "invert_y", "hud_toasts",
+  ].forEach((id) => {
+    $(id).addEventListener("input", updateReadouts);
+    $(id).addEventListener("change", updateReadouts);
+  });
+
+  $("saveBtn").addEventListener("click", () => {
+    if (window.viperMod && window.viperMod.saveParsed) {
+      window.viperMod.saveParsed(collectParsed());
+    }
+    const st = $("status");
+    st.textContent = "Settings applied!";
+    st.className = "status ok";
+    setTimeout(() => {
+      st.innerHTML = "Saved to <code>mods/viper_free_camera.toml</code>";
+      st.className = "status";
+    }, 2200);
+  });
+
+  $("resetBtn").addEventListener("click", () => {
+    applyState({
+      keys: {
+        menu: preservedMenuKey || undefined,
+        toggle: "F9",
+        reset_view: "None",
+        toggle_follow: "None",
+        toggle_hud: preservedHudKey || undefined,
+      },
+      mod: {
+        pad_combo: "LB+R3",
+        move_speed: 8.0,
+        slow_mult: 0.25,
+        fast_mult: 3.5,
+        look_sens: 1.0,
+        mouse_sens: 1.0,
+        smoothing: 0.35,
+        deadzone: 0.15,
+        default_fov: 50.0,
+        invert_y: false,
+        mouse_look: true,
+        freeze_player: true,
+        follow_player: false,
+        hide_hud: false,
+        hud_toasts: true,
+      },
+    });
+  });
+
+  updateReadouts();
+  if (window.viperMod && window.viperMod.onConfig) {
+    window.viperMod.onConfig((_raw, parsed) => applyState(parsed));
+  }
+</script>
+</body>
+</html>
