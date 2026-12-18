@@ -19,12 +19,14 @@ Designed specifically to coexist cleanly alongside appearance, body, animation, 
 | **Camera Roll** | `D-Pad Left` / `D-Pad Right` | `,` / `.` |
 | **Smooth FOV Zoom** | Hold `D-Pad Up` + Right Stick Y | `+` / `-` or Mouse Wheel |
 | **Reset Roll & FOV** | `D-Pad Down` | `R` |
+| **Teleport Player to Camera** | Mod Menu item | Unbound *(bind `teleport_to_camera` in the Launcher)* |
 | **Open Settings Menu** | VIper Mod Menu | Key Bindings tab *(auto-assigned F5–F12)* |
 
 ## Features
 - **True 60–240 Hz render-frame integration** with frame-rate-independent exponential damping and automatic script-camera fallback.
 - **Streaming focus sync** (`set_streaming_focus`) so textures and LODs stay sharp wherever you fly.
-- **Freeze Player Controls** (toggleable, default ON): suppresses character movement/combat input without freezing ped physics or animations.
+- **Freeze Player While in Free Cam** (toggleable, default ON): blocks the player's movement/combat input while flying, so an emote or animation keeps playing; the ped's tasks are never cleared.
+- **Teleport Player to Camera** (mappable action + menu item): moves the player (or the vehicle they're in) to the camera, standing on the first surface below it (floor, roof or terrain), refusing spots without headroom; optionally exits Free Camera afterwards (default ON).
 - **Follow-Player Offset Mode** (toggleable): locks the camera to an adjustable offset relative to the player so you can inspect moving locomotion and animations smoothly.
 - **Hide HUD** (toggleable): hides gameplay HUD movies cleanly while Free Camera is active and restores them immediately on exit.
 - **Full Launcher Configure UI (`viper_free_camera.ui.html`)** and **in-game Mod Menu** for every binding, speed, sensitivity, deadzone, damping, invert-Y, and toggle option.

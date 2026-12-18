@@ -1,7 +1,7 @@
 [package]
 name = "viper-free-camera"
-description = "Zero-conflict standalone 60-240 Hz Free Camera for GTA VI with mappable keyboard & DualSense/Xbox controller toggles, smooth flight/look/roll/FOV controls, optional player control freeze, follow-player offset mode, HUD hide toggle, in-game Mod Menu, and custom Launcher UI."
-version = "0.1.1"
+description = "Zero-conflict standalone 60-240 Hz Free Camera for GTA VI with mappable keyboard & DualSense/Xbox controller toggles, smooth flight/look/roll/FOV controls, player freeze that keeps emotes playing, mappable teleport-player-to-camera, follow-player offset mode, HUD hide toggle, in-game Mod Menu, and custom Launcher UI."
+version = "0.1.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false

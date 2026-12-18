@@ -54,6 +54,7 @@ pub const SETTING_FREEZE_PLAYER: &str = "freeze_player";
 pub const SETTING_FOLLOW_PLAYER: &str = "follow_player";
 pub const SETTING_HIDE_HUD: &str = "hide_hud";
 pub const SETTING_HUD_TOASTS: &str = "hud_toasts";
+pub const SETTING_TELEPORT_EXIT: &str = "teleport_exit";
 
 /// Curated controller toggle combo presets shared by the in-game Mod Menu and Launcher UI.
 pub const PAD_COMBO_CHOICES: &[(&str, &str)] = &[
@@ -120,6 +121,8 @@ pub struct ModConfig {
     pub follow_player: bool,
     pub hide_hud: bool,
     pub hud_toasts: bool,
+    /// Leave Free Camera after "Teleport Player to Camera" moved the player.
+    pub teleport_exit: bool,
 }
 
 impl Default for ModConfig {
@@ -141,6 +144,7 @@ impl Default for ModConfig {
             follow_player: false,
             hide_hud: false,
             hud_toasts: true,
+            teleport_exit: true,
         }
     }
 }
@@ -211,6 +215,9 @@ impl ModConfig {
         if let Some(v) = get(SETTING_HUD_TOASTS).and_then(parse_bool) {
             self.hud_toasts = v;
         }
+        if let Some(v) = get(SETTING_TELEPORT_EXIT).and_then(parse_bool) {
+            self.teleport_exit = v;
+        }
     }
 
     /// Updates `pad_combo_str` and `pad_combo_mask` from user or TOML text.
@@ -271,7 +278,8 @@ impl ModConfig {
              {SETTING_FREEZE_PLAYER} = {}\n\
              {SETTING_FOLLOW_PLAYER} = {}\n\
              {SETTING_HIDE_HUD} = {}\n\
-             {SETTING_HUD_TOASTS} = {}\n",
+             {SETTING_HUD_TOASTS} = {}\n\
+             {SETTING_TELEPORT_EXIT} = {}\n",
             self.pad_combo_str,
             self.move_speed,
             self.slow_mult,
@@ -287,6 +295,7 @@ impl ModConfig {
             self.follow_player,
             self.hide_hud,
             self.hud_toasts,
+            self.teleport_exit,
         )
     }
 
@@ -453,6 +462,7 @@ mod tests {
         assert!(!cfg.follow_player);
         assert!(!cfg.hide_hud);
         assert!(cfg.hud_toasts);
+        assert!(cfg.teleport_exit);
         assert!(!cfg.invert_y);
         assert!((cfg.move_speed - 8.0).abs() < 1e-6);
         assert!((cfg.slow_mult - 0.25).abs() < 1e-6);
@@ -499,6 +509,7 @@ mod tests {
         orig.follow_player = true;
         orig.hide_hud = true;
         orig.hud_toasts = false;
+        orig.teleport_exit = false;
 
         let text = format!("[keys]\ntoggle = \"F10\"\n\n{}", orig.to_toml_mod_section());
         let mut parsed = ModConfig::default();
@@ -519,6 +530,7 @@ mod tests {
         assert_eq!(parsed.follow_player, orig.follow_player);
         assert_eq!(parsed.hide_hud, orig.hide_hud);
         assert_eq!(parsed.hud_toasts, orig.hud_toasts);
+        assert_eq!(parsed.teleport_exit, orig.teleport_exit);
     }
 
     #[test]

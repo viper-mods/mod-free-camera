@@ -256,6 +256,13 @@
           <button type="button" class="key-btn bind-btn" data-target="key_toggle_follow">Bind</button>
         </div>
       </div>
+      <div class="field">
+        <label for="key_teleport_to_camera">Teleport Player to Camera Key (Optional)</label>
+        <div class="key-wrap">
+          <input type="text" id="key_teleport_to_camera" value="None" placeholder="None" />
+          <button type="button" class="key-btn bind-btn" data-target="key_teleport_to_camera">Bind</button>
+        </div>
+      </div>
     </div>
     <div class="hint">Click <strong>Bind</strong> and press any key or chord (supports Numpad <code>*</code> &rarr; <code>NumpadMultiply</code>, <code>/</code>, <code>+</code>, <code>-</code>, <code>.</code>, <code>0&ndash;9</code>, <code>F1&ndash;F12</code>, <code>Ctrl+Shift+Key</code>). Press <code>Esc</code> to cancel.</div>
   </div>
@@ -303,10 +310,17 @@
     <div class="toggle-list">
       <div class="toggle-row">
         <div class="toggle-copy">
-          <strong>Freeze Player Controls While Active</strong>
-          <span>Stops sticks &amp; WASD from walking your character away while keeping animations and physics live.</span>
+          <strong>Freeze Player While in Free Cam</strong>
+          <span>Blocks the player's movement &amp; combat input while flying, so emotes and animations keep playing (tasks are never cleared).</span>
         </div>
         <label class="switch"><input type="checkbox" id="freeze_player" checked /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Exit Free Camera After Teleport</strong>
+          <span>After "Teleport Player to Camera" puts your character on the ground below the camera, leave Free Camera.</span>
+        </div>
+        <label class="switch"><input type="checkbox" id="teleport_exit" checked /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
@@ -657,6 +671,7 @@
     $("key_toggle").value = normalizeViperBinding(keys.toggle, "F9");
     $("key_reset_view").value = normalizeViperBinding(keys.reset_view, "None");
     $("key_toggle_follow").value = normalizeViperBinding(keys.toggle_follow, "None");
+    $("key_teleport_to_camera").value = normalizeViperBinding(keys.teleport_to_camera, "None");
 
     const pc = String(mod.pad_combo || "LB+R3").trim();
     $("pad_combo").value = PAD_CHOICES.includes(pc) ? pc : "LB+R3";
@@ -671,6 +686,7 @@
     $("default_fov").value = numOr(mod.default_fov, 50.0, 15.0, 115.0);
 
     $("freeze_player").checked = boolOr(mod.freeze_player, true);
+    $("teleport_exit").checked = boolOr(mod.teleport_exit, true);
     $("follow_player").checked = boolOr(mod.follow_player, false);
     $("hide_hud").checked = boolOr(mod.hide_hud, false);
     $("mouse_look").checked = boolOr(mod.mouse_look, true);
@@ -685,14 +701,17 @@
     const toggleKey = normalizeViperBinding($("key_toggle").value, "F9");
     const resetKey = normalizeViperBinding($("key_reset_view").value, "None");
     const followKey = normalizeViperBinding($("key_toggle_follow").value, "None");
+    const teleportKey = normalizeViperBinding($("key_teleport_to_camera").value, "None");
     $("key_toggle").value = toggleKey;
     $("key_reset_view").value = resetKey;
     $("key_toggle_follow").value = followKey;
+    $("key_teleport_to_camera").value = teleportKey;
 
     const keys = {
       toggle: toggleKey,
       reset_view: resetKey,
       toggle_follow: followKey,
+      teleport_to_camera: teleportKey,
     };
     if (preservedMenuKey) keys.menu = preservedMenuKey;
     if (preservedHudKey) keys.toggle_hud = preservedHudKey;
@@ -712,6 +731,7 @@
         invert_y: $("invert_y").checked,
         mouse_look: $("mouse_look").checked,
         freeze_player: $("freeze_player").checked,
+        teleport_exit: $("teleport_exit").checked,
         follow_player: $("follow_player").checked,
         hide_hud: $("hide_hud").checked,
         hud_toasts: $("hud_toasts").checked,
@@ -719,7 +739,7 @@
     };
   }
 
-  ["key_toggle", "key_reset_view", "key_toggle_follow"].forEach((id) => {
+  ["key_toggle", "key_reset_view", "key_toggle_follow", "key_teleport_to_camera"].forEach((id) => {
     const fb = id === "key_toggle" ? "F9" : "None";
     $(id).addEventListener("blur", () => {
       if (recordingTargetId === id) return;
@@ -729,10 +749,10 @@
   });
 
   [
-    "key_toggle", "key_reset_view", "key_toggle_follow", "pad_combo",
+    "key_toggle", "key_reset_view", "key_toggle_follow", "key_teleport_to_camera", "pad_combo",
     "move_speed", "slow_mult", "fast_mult", "look_sens", "mouse_sens",
     "smoothing", "deadzone", "default_fov",
-    "freeze_player", "follow_player", "hide_hud", "mouse_look", "invert_y", "hud_toasts",
+    "freeze_player", "teleport_exit", "follow_player", "hide_hud", "mouse_look", "invert_y", "hud_toasts",
   ].forEach((id) => {
     $(id).addEventListener("input", updateReadouts);
     $(id).addEventListener("change", updateReadouts);
@@ -758,6 +778,7 @@
         toggle: "F9",
         reset_view: "None",
         toggle_follow: "None",
+        teleport_to_camera: "None",
         toggle_hud: preservedHudKey || undefined,
       },
       mod: {
@@ -773,6 +794,7 @@
         invert_y: false,
         mouse_look: true,
         freeze_player: true,
+        teleport_exit: true,
         follow_player: false,
         hide_hud: false,
         hud_toasts: true,

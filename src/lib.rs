@@ -16,6 +16,7 @@ mod config;
 mod input;
 mod math;
 mod render_hook;
+mod teleport;
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -35,7 +36,7 @@ use crate::config::{
     SETTING_DEADZONE, SETTING_DEFAULT_FOV, SETTING_FAST_MULT, SETTING_FOLLOW_PLAYER,
     SETTING_FREEZE_PLAYER, SETTING_HIDE_HUD, SETTING_HUD_TOASTS, SETTING_INVERT_Y,
     SETTING_LOOK_SENS, SETTING_MOUSE_LOOK, SETTING_MOUSE_SENS, SETTING_MOVE_SPEED,
-    SETTING_PAD_COMBO, SETTING_SLOW_MULT, SETTING_SMOOTHING,
+    SETTING_PAD_COMBO, SETTING_SLOW_MULT, SETTING_SMOOTHING, SETTING_TELEPORT_EXIT,
 };
 use crate::input::{combine_freecam_input, read_full_pad_fast, take_mouse_deltas, KeyboardFlight};
 use crate::math::{
@@ -84,6 +85,8 @@ const ROW_SMOOTHING: usize = 12;
 const ROW_DEADZONE: usize = 13;
 const ROW_RESET_VIEW: usize = 14;
 const ROW_HUD_TOASTS: usize = 15;
+const ROW_TELEPORT: usize = 16;
+const ROW_TELEPORT_EXIT: usize = 17;
 
 struct ModState {
     config: ModConfig,
@@ -109,6 +112,16 @@ struct ModState {
     /// Gameplay HUD movies hidden while `hide_hud` is active (restored on exit).
     hidden_hud: Vec<GameMovie>,
     hud_currently_hidden: bool,
+    /// The camera pose the last coordinator tick saw (teleport target when no mirror is fresh).
+    last_pose: Option<FreeCamPose>,
+    /// A "Teleport Player to Camera" waiting for the collision below the camera to load.
+    pending_teleport: Option<PendingTeleport>,
+}
+
+#[derive(Clone, Copy)]
+struct PendingTeleport {
+    cam: Vec3,
+    since_ms: u64,
 }
 
 impl ModState {
@@ -130,6 +143,8 @@ impl ModState {
             controls_frozen: false,
             hidden_hud: Vec::new(),
             hud_currently_hidden: false,
+            last_pose: None,
+            pending_teleport: None,
         }
     }
 }
@@ -223,6 +238,15 @@ fn register(m: &mut Mod) {
         });
     }
 
+    // Mappable "Teleport Player to Camera" (unbound by default; bind it in the Launcher).
+    {
+        let st = Rc::clone(&state);
+        m.unbound_action("teleport_to_camera", move |g| {
+            request_teleport_to_camera(g, &mut st.borrow_mut());
+            Ok(())
+        });
+    }
+
     // Standardized VIper Mod Menu (auto-assigned F5-F12 in Launcher Key Bindings tab).
     m.mod_menu(FreeCamMenu {
         state: Rc::clone(&state),
@@ -291,6 +315,7 @@ fn save_config(g: &Game<'_>, cfg: &ModConfig) {
     let _ = settings.set(SETTING_FOLLOW_PLAYER, cfg.follow_player);
     let _ = settings.set(SETTING_HIDE_HUD, cfg.hide_hud);
     let _ = settings.set(SETTING_HUD_TOASTS, cfg.hud_toasts);
+    let _ = settings.set(SETTING_TELEPORT_EXIT, cfg.teleport_exit);
     let _ = settings.save();
 }
 
@@ -429,6 +454,7 @@ fn deactivate_camera(g: &Game<'_>, s: &mut ModState, notify: bool) {
     release_player_control_freeze(g, s);
     s.fallback_engine.clear();
     s.last_focus_pos = None;
+    s.last_pose = None;
     restore_hidden_hud(g, s);
     let _ = g.set_streaming_focus(None, 0);
 
@@ -444,6 +470,120 @@ fn deactivate_camera(g: &Game<'_>, s: &mut ModState, notify: bool) {
             "Free Camera OFF. Press {} to re-enter.",
             s.toggle_key_label
         ));
+    }
+}
+
+/// The free camera's current pose: the render hooks' mirror, else what the last tick saw.
+fn current_camera_pose(s: &ModState) -> Option<FreeCamPose> {
+    render_hook::read_mirrored_pose()
+        .or(s.last_pose)
+        .filter(|p| p.position.is_finite())
+}
+
+/// "Teleport Player to Camera": queues a move of the player to the camera's spot, standing on the
+/// first surface below it. Finished at once when the collision there is loaded, else by the
+/// coordinator tick within [`teleport::WAIT_MS`].
+fn request_teleport_to_camera(g: &Game<'_>, s: &mut ModState) {
+    if !s.lifecycle.is_active() {
+        if s.config.hud_toasts {
+            let _ = g.notify("Free Camera: turn Free Camera on, fly to a spot, then teleport.");
+        }
+        return;
+    }
+    let Some(pose) = current_camera_pose(s) else {
+        if s.config.hud_toasts {
+            let _ = g.notify("Free Camera: camera position not ready yet, try again.");
+        }
+        return;
+    };
+    let now = g.now_ms();
+    s.pending_teleport = Some(PendingTeleport {
+        cam: pose.position,
+        since_ms: now,
+    });
+    try_finish_teleport(g, s, now);
+}
+
+fn try_finish_teleport(g: &Game<'_>, s: &mut ModState, now: u64) {
+    let Some(p) = s.pending_teleport else {
+        return;
+    };
+    let Ok(player) = g.player() else {
+        s.pending_teleport = None;
+        return;
+    };
+    let vehicle = player.vehicle().ok().flatten();
+    let ignore = match &vehicle {
+        Some(v) => v.entity(),
+        None => player.entity(),
+    };
+    match teleport::resolve(g, p.cam, Some(&ignore)) {
+        teleport::Placement::Ready(feet) => {
+            s.pending_teleport = None;
+            let to = Vec3::new(feet.x, feet.y, feet.z + teleport::PED_ROOT_ABOVE_FEET_M);
+            let moved = match &vehicle {
+                Some(v) => v.entity().set_position(to),
+                None => player.teleport(to),
+            };
+            match moved {
+                Ok(()) => {
+                    viper::log!(
+                        "free-camera: teleport cam=({:.2},{:.2},{:.2}) ground_z={:.2} -> ({:.2},{:.2},{:.2}) vehicle={}",
+                        p.cam.x,
+                        p.cam.y,
+                        p.cam.z,
+                        feet.z,
+                        to.x,
+                        to.y,
+                        to.z,
+                        vehicle.is_some()
+                    );
+                    let exit = s.config.teleport_exit;
+                    if exit && s.lifecycle.force_off() == LifecycleAction::Deactivate {
+                        deactivate_camera(g, s, false);
+                    }
+                    if s.config.hud_toasts {
+                        let _ = g.notify(if exit {
+                            "Free Camera: player moved to the camera. Free Camera OFF."
+                        } else {
+                            "Free Camera: player moved to the camera."
+                        });
+                    }
+                }
+                Err(e) => {
+                    viper::log!("free-camera: teleport failed: {e:?}");
+                    if s.config.hud_toasts {
+                        let _ = g.notify("Free Camera: the game refused the teleport.");
+                    }
+                }
+            }
+        }
+        teleport::Placement::NoRoom => {
+            s.pending_teleport = None;
+            viper::log!(
+                "free-camera: teleport refused, no headroom below cam=({:.2},{:.2},{:.2})",
+                p.cam.x,
+                p.cam.y,
+                p.cam.z
+            );
+            if s.config.hud_toasts {
+                let _ = g.notify("Free Camera: no room to stand below the camera. Move it and try again.");
+            }
+        }
+        teleport::Placement::Wait => {
+            if now.saturating_sub(p.since_ms) > teleport::WAIT_MS {
+                s.pending_teleport = None;
+                viper::log!(
+                    "free-camera: teleport gave up, no ground loaded below cam=({:.2},{:.2},{:.2})",
+                    p.cam.x,
+                    p.cam.y,
+                    p.cam.z
+                );
+                if s.config.hud_toasts {
+                    let _ = g.notify("Free Camera: no ground found below the camera. Fly lower and try again.");
+                }
+            }
+        }
     }
 }
 
@@ -585,6 +725,10 @@ fn on_tick(g: &Game<'_>, state: &Rc<RefCell<ModState>>) {
         }
     }
 
+    if s.pending_teleport.is_some() {
+        try_finish_teleport(g, &mut s, now);
+    }
+
     if !s.lifecycle.is_active() {
         return;
     }
@@ -677,6 +821,8 @@ fn on_tick(g: &Game<'_>, state: &Rc<RefCell<ModState>>) {
         p
     };
 
+    s.last_pose = Some(pose);
+
     // Refresh streaming focus calmly every 1,200 ms (or immediately when flying > 15 m),
     // eliminating the 100 ms log spam while keeping distant textures & LODs sharp!
     if should_refresh_streaming_focus(now, s.last_focus_ms, s.last_focus_pos, pose.position) {
@@ -727,8 +873,8 @@ impl FreeCamMenu {
                 .description(
                     "DualSense / Xbox button combo to toggle Free Camera (Select to cycle).",
                 ),
-            Row::toggle("Freeze Player Controls", cfg.freeze_player).description(
-                "Blocks character movement/combat while flying (keeps animations & physics running).",
+            Row::toggle("Freeze Player While in Free Cam", cfg.freeze_player).description(
+                "Blocks the player's movement & combat input while flying, so emotes and animations keep playing.",
             ),
             Row::toggle("Follow Player Offset", cfg.follow_player).description(
                 "Locks the camera to a movable offset relative to the player for animation testing.",
@@ -769,6 +915,11 @@ impl FreeCamMenu {
                 ),
             Row::toggle("HUD Status Toasts", cfg.hud_toasts)
                 .description("Show brief notifications when toggling Free Camera or modes."),
+            Row::action("Teleport Player to Camera").description(
+                "Moves the player to the camera, onto the ground below it (bindable key in the Launcher).",
+            ),
+            Row::toggle("Exit Free Camera After Teleport", cfg.teleport_exit)
+                .description("Leave Free Camera once the player has been moved to it."),
         ];
 
         Page::new(PAGE_MAIN, "Free Camera", rows)
@@ -832,6 +983,10 @@ impl MenuHandler for FreeCamMenu {
                         s.config.hud_toasts = on;
                         config_changed = true;
                     }
+                    ROW_TELEPORT_EXIT => {
+                        s.config.teleport_exit = on;
+                        config_changed = true;
+                    }
                     _ => {}
                 }
             }
@@ -871,6 +1026,7 @@ impl MenuHandler for FreeCamMenu {
                         s.config.deadzone = cycle_f32(s.config.deadzone, &[0.08, 0.12, 0.15, 0.20, 0.25]);
                         config_changed = true;
                     }
+                    ROW_TELEPORT => request_teleport_to_camera(g, &mut s),
                     ROW_RESET_VIEW => {
                         let fov = s.config.default_fov.clamp(MIN_FOV, MAX_FOV);
                         s.fallback_engine.reset_roll_and_fov(fov);

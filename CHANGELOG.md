@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.2
+- **Teleport Player to Camera** (requested by bobinson): a new mappable action (`teleport_to_camera`, bind it in the Launcher's Key Bindings or the Configure page) and a Mod Menu item. While Free Camera is active it moves the player (or the vehicle they sit in) to the camera's spot, standing on the first surface below the camera (floor, roof or terrain). It waits up to 3 s for that collision to load and refuses spots with no headroom, so the player is never placed inside geometry. New toggle **Exit Free Camera After Teleport** (default ON).
+- **Emotes keep playing in Free Camera** (requested by bobinson): the freeze toggle is now **Freeze Player While in Free Cam** (default ON). It blocks the player's movement and combat input while you fly and never clears the ped's tasks, so a sitting or idle emote keeps running while you move the stick.
+
 ## v0.1.1
 - **Silky 60–240 Hz Camera (`S_CAM_TO_VIEW` `0x00A8_1B08` + `S_CAM_FINAL_SET` `0x05DB_2BD0`)**: Added a safely chained (`detour_or_chain`) ABI-exact mid-function render hook at `S_CAM_TO_VIEW` sharing a serialized `>= 1.5 ms`-gated integrator and seqlock stamp cache with `S_CAM_FINAL_SET`, and removed the fighting backing script camera whenever both render hooks are active (zero choppiness, full coexistence with Appearance Menu's Studio Camera).
 - **Zero 2 s DualSense Stutters**: Raised disconnected-XInput-slot re-probe and `GameInput` miss backoff inside the 60–240 Hz render hooks from `2 s` to `30 s` to eliminate periodic Windows 11 HID enumeration stalls.
